@@ -1,5 +1,6 @@
 use crate::environment::Environment;
 use std::cmp::min;
+use std::io::Write;
 use std::os::fd::{AsRawFd, BorrowedFd};
 use thiserror::Error;
 use tokio::runtime::Handle;
@@ -41,6 +42,19 @@ impl Drop for WriteHandle {
     }
 }
 
+// the pipe can hold the whole input here, so this is a single write(2) in practice
+fn write_all(fd: BorrowedFd, mut input: &[u8]) -> nix::Result<()> {
+    while !input.is_empty() {
+        match nix::unistd::write(fd, input) {
+            Ok(written) => input = &input[written..],
+            Err(nix::errno::Errno::EINTR) => {}
+            Err(err) => return Err(err),
+        }
+    }
+
+    Ok(())
+}
+
 pub fn write_to_fd_safe(
     fd: BorrowedFd,
     input: &[u8],
@@ -52,7 +66,7 @@ pub fn write_to_fd_safe(
     let input_size = input.len();
 
     if input_size < (current_pipe_buf_size as usize) {
-        nix::unistd::write(fd, input)?;
+        write_all(fd, input)?;
 
         return Ok(WriteHandle::Direct);
     }
@@ -73,7 +87,7 @@ pub fn write_to_fd_safe(
     debug!("increasing pipe buffer size to {}", needed_pipe_buf);
 
     if input_size < needed_pipe_buf {
-        nix::unistd::write(fd, input)?;
+        write_all(fd, input)?;
 
         return Ok(WriteHandle::Direct);
     }
@@ -82,10 +96,11 @@ pub fn write_to_fd_safe(
         LargeWriteStrategy::Async => {
             let fd_clone = fd.try_clone_to_owned()?;
             let input_clone = input.to_vec();
-            let handle = Handle::current().spawn(async move {
-                if let Err(err) = nix::unistd::write(&fd_clone, &input_clone) {
+            let handle = Handle::current().spawn_blocking(move || {
+                let mut file = std::fs::File::from(fd_clone);
+                if let Err(err) = file.write_all(&input_clone) {
                     warn!("failed to async write to pipe: {}", err);
-                };
+                }
             });
 
             Ok(WriteHandle::Async(handle))
