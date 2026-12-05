@@ -15,7 +15,7 @@ fn evaluate_with_testcase(
 ) -> TestcaseResult {
     let running_process = process.run(
         box_id,
-        ProcessInput::StdIn(testcase.input.as_bytes().to_vec()),
+        ProcessInput::StdIn(&[testcase.input.as_bytes()]),
         limits,
         None,
     );

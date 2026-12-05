@@ -59,26 +59,27 @@ impl OutputChecker {
     ) -> Result<CheckerResult, CheckerError> {
         match self {
             OutputChecker::Script(process) => {
-                let mut separator = String::from("[");
-                separator.push_str(&random_bytes(32));
-                separator.push_str("]\n");
+                let separator = format!("[{}]\n", random_bytes(32));
+                let separator = separator.as_bytes();
 
-                let mut input = String::new();
-                input.push_str(&separator);
-                input.push_str(&testcase.input);
-                input.push('\n');
-                input.push_str(&separator);
-                input.push_str(&testcase.output);
-                input.push('\n');
-                input.push_str(&separator);
-                input.push_str(output);
-                input.push('\n');
-                input.push_str(&separator);
+                // written back to back, so the inputs are never copied into one buffer
+                let input: [&[u8]; 10] = [
+                    separator,
+                    testcase.input.as_bytes(),
+                    b"\n",
+                    separator,
+                    testcase.output.as_bytes(),
+                    b"\n",
+                    separator,
+                    output.as_bytes(),
+                    b"\n",
+                    separator,
+                ];
 
                 let output = process
                     .run(
                         box_id,
-                        ProcessInput::StdIn(input.as_bytes().to_vec()),
+                        ProcessInput::StdIn(&input),
                         // TODO: extract into variables
                         &IsolateLimits {
                             time_limit: 30.0,

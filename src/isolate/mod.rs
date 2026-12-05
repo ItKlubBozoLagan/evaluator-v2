@@ -3,7 +3,7 @@ pub mod meta;
 use crate::environment::Environment;
 use crate::isolate::meta::{ProcessMeta, ProcessStatus};
 use crate::util;
-use crate::util::fd::{LargeWriteStrategy, SafeFdWriteError, WriteHandle};
+use crate::util::fd::SafeFdWriteError;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::Write;
@@ -72,8 +72,9 @@ pub struct IsolateLimits {
     pub memory_limit: u32,
 }
 
-pub enum ProcessInput {
-    StdIn(Vec<u8>),
+pub enum ProcessInput<'a> {
+    // parts are written to stdin back to back, without being concatenated in memory
+    StdIn(&'a [&'a [u8]]),
     Piped(OwnedFd),
 }
 
@@ -92,8 +93,6 @@ pub struct IsolatedProcess {
     dir_mounts: Vec<String>,
 
     running_child: Option<IsolateRunningChild>,
-
-    write_handle: Option<WriteHandle>,
 }
 
 impl IsolatedProcess {
@@ -151,14 +150,13 @@ impl IsolatedProcess {
             command_meta: command_meta.clone(),
             command: isolate_command,
             dir_mounts,
-            write_handle: None,
             running_child: None,
         })
     }
 
     pub fn spawn_with_hooks<F>(
         &mut self,
-        input: ProcessInput,
+        input: ProcessInput<'_>,
         output_fd: Option<OwnedFd>,
         pre_hook: F,
     ) -> Result<(), IsolateError>
@@ -186,15 +184,15 @@ impl IsolatedProcess {
         }
 
         match input {
-            ProcessInput::StdIn(stdin) => {
-                let fd = self.write_stdin_to_pipe(&stdin)?;
+            ProcessInput::StdIn(parts) => {
+                let fd = Self::write_stdin_to_pipe(parts)?;
 
                 match fd {
                     Some(fd) => {
                         self.command.stdin(Stdio::from(fd));
                     }
                     None => {
-                        Self::write_stdin_to_file(&dir, &stdin)?;
+                        Self::write_stdin_to_file(&dir, parts)?;
 
                         self.command.arg("--stdin");
                         self.command.arg("/box/.stdin");
@@ -243,7 +241,7 @@ impl IsolatedProcess {
 
     pub fn spawn(
         &mut self,
-        input: ProcessInput,
+        input: ProcessInput<'_>,
         output_fd: Option<OwnedFd>,
     ) -> Result<(), IsolateError> {
         self.spawn_with_hooks(input, output_fd, |_| Ok(()))
@@ -407,10 +405,6 @@ impl IsolatedProcess {
 
         let output = child_process.wait_with_output()?;
 
-        if let Some(handle) = self.write_handle.take() {
-            drop(handle);
-        }
-
         // re-set because of take
         self.running_child = Some(IsolateRunningChild {
             child: None,
@@ -420,26 +414,26 @@ impl IsolatedProcess {
         Ok(output)
     }
 
-    fn write_stdin_to_pipe(&mut self, stdin: &[u8]) -> Result<Option<OwnedFd>, IsolateError> {
+    // returns None if the input doesn't fit in the pipe, nothing is written then
+    fn write_stdin_to_pipe(parts: &[&[u8]]) -> Result<Option<OwnedFd>, IsolateError> {
         let (rx, tx) = nix::unistd::pipe()?;
 
-        let handle = util::fd::write_to_fd_safe(tx.as_fd(), stdin, LargeWriteStrategy::Ignore)?;
-
-        if let WriteHandle::Ignored = handle {
+        if !util::fd::try_write_to_pipe(tx.as_fd(), parts)? {
             return Ok(None);
-        };
+        }
 
-        self.write_handle = Some(handle);
-
+        // tx is dropped here, the child gets EOF after reading the buffered input
         Ok(Some(rx))
     }
 
-    fn write_stdin_to_file(dir: &Path, stdin: &[u8]) -> Result<(), IsolateError> {
+    fn write_stdin_to_file(dir: &Path, parts: &[&[u8]]) -> Result<(), IsolateError> {
         let mut file = File::create(dir.join(".stdin"))
             .map_err(|err| IsolateError::StdinIntoFileError(err.to_string()))?;
 
-        file.write_all(stdin)
-            .map_err(|err| IsolateError::StdinIntoFileError(err.to_string()))?;
+        for part in parts {
+            file.write_all(part)
+                .map_err(|err| IsolateError::StdinIntoFileError(err.to_string()))?;
+        }
 
         Ok(())
     }

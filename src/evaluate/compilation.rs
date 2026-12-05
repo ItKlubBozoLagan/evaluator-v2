@@ -113,7 +113,7 @@ fn compile(
         dir_mounts,
     )?;
 
-    process.spawn(ProcessInput::StdIn(code.as_bytes().to_vec()), None)?;
+    process.spawn(ProcessInput::StdIn(&[code.as_bytes()]), None)?;
 
     let output = process.wait_for_output()?;
     let meta = process.load_meta()?;
