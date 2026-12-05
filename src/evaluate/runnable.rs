@@ -44,7 +44,7 @@ impl RunnableProcess {
     pub fn run(
         &self,
         exec_id: u8,
-        input: ProcessInput,
+        input: ProcessInput<'_>,
         limits: &IsolateLimits,
         output_pipe: Option<OwnedFd>,
     ) -> Result<ProcessRunResult, ProcessRunError> {
@@ -62,7 +62,7 @@ impl RunnableProcess {
     pub fn just_run(
         &self,
         exec_id: u8,
-        input: ProcessInput,
+        input: ProcessInput<'_>,
         limits: &IsolateLimits,
         output_pipe: Option<OwnedFd>,
     ) -> Result<IsolatedProcess, ProcessRunError> {

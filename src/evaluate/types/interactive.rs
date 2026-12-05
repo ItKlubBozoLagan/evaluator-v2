@@ -5,14 +5,17 @@ use crate::evaluate::{SuccessfulEvaluation, TestcaseResult, Verdict};
 use crate::isolate::meta::ProcessStatus;
 use crate::isolate::{IsolateError, IsolateLimits, ProcessInput};
 use crate::messages::{InteractiveEvaluation, Testcase};
-use crate::util::fd::{write_to_fd_safe, LargeWriteStrategy, SafeFdWriteError};
+use crate::util::fd::{try_write_to_pipe, write_all, SafeFdWriteError};
 use crate::util::general::random_bytes;
 use std::fs;
 use std::fs::File;
 use std::io::Read;
 use std::os::fd::AsFd;
 use std::path::PathBuf;
+use std::sync::Arc;
 use thiserror::Error;
+use tokio::runtime::Handle;
+use tracing::warn;
 
 #[allow(clippy::enum_variant_names)]
 #[derive(Error, Debug)]
@@ -47,11 +50,19 @@ fn interact_with_testcase(
     let (interactor_input, process_output) = nix::unistd::pipe()?;
     let (process_input, interactor_output) = nix::unistd::pipe()?;
 
-    let write_handle = write_to_fd_safe(
-        process_output.as_fd(),
-        &[testcase.input.as_bytes(), b"\n"].concat(),
-        LargeWriteStrategy::Async,
-    )?;
+    if !try_write_to_pipe(process_output.as_fd(), &[testcase.input.as_bytes(), b"\n"])? {
+        // too large for the pipe, feed it while the interactor reads
+        //  the thread shares the input through the Arc instead of copying it,
+        //  and ends once everything is written or every read end is closed (EPIPE)
+        let fd = process_output.try_clone()?;
+        let input = Arc::clone(&testcase.input);
+
+        Handle::current().spawn_blocking(move || {
+            if let Err(err) = write_all(fd.as_fd(), &[input.as_bytes(), b"\n"]) {
+                warn!("failed to write testcase input to interactor: {}", err);
+            }
+        });
+    }
 
     let mut interactor = interactor.just_run(
         interactor_box_id,
@@ -69,8 +80,6 @@ fn interact_with_testcase(
 
     let process_output = process.wait_for_output()?;
     let _ = interactor.wait_for_output()?;
-
-    drop(write_handle);
 
     let process_meta = process.load_meta()?;
 

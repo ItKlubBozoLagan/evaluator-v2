@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::fmt::{Display, Formatter};
 
 pub mod handler;
@@ -83,11 +84,24 @@ impl Evaluation {
     }
 }
 
-#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub struct Testcase {
     pub id: String,
-    pub input: String,
+    // shared so a background pipe writer can hold it without copying,
+    //  Arc<String> (unlike Arc<str>) deserializes without copying the bytes
+    pub input: Arc<String>,
     pub output: String,
+}
+
+// inputs and outputs can be megabytes, don't print them in debug logs
+impl std::fmt::Debug for Testcase {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Testcase")
+            .field("id", &self.id)
+            .field("input_len", &self.input.len())
+            .field("output_len", &self.output.len())
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
