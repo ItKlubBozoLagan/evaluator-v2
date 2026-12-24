@@ -2,11 +2,9 @@ use crate::environment::Environment;
 use crate::state::AppState;
 use crate::tracing::setup_tracing;
 use std::collections::HashSet;
-use std::fs::DirBuilder;
-use std::os::unix::fs::DirBuilderExt;
 use std::sync::Arc;
 use tokio::sync::{Mutex, Notify};
-use ::tracing::{error, info};
+use ::tracing::{error, info, warn};
 
 mod messages;
 mod state;
@@ -27,10 +25,14 @@ fn main() -> anyhow::Result<()> {
     setup_tracing();
 
     if let Some(cache) = &Environment::get().compile_cache {
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&cache.cache_dir)?;
+        cache.create_dir()?;
+    }
+
+    // only needed for testcases sent as links, inline ones work without it
+    //  evicting also removes what a crashed evaluator left behind
+    let testcase_cache = &Environment::get().testcase_cache;
+    if let Err(err) = testcase_cache.create_dir().and_then(|()| testcase_cache.evict()) {
+        warn!("failed to prepare the testcase cache directory: {err}");
     }
 
     let rt = tokio::runtime::Builder::new_current_thread()

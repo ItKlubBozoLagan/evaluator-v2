@@ -4,9 +4,12 @@ mod language;
 mod output;
 pub mod queue_handler;
 mod runnable;
+mod testcase;
+mod testcase_cache;
 mod types;
 
 use crate::evaluate::compilation::CompilationError;
+use crate::evaluate::testcase_cache::Downloads;
 use crate::messages::Evaluation;
 use serde::Serialize;
 
@@ -59,13 +62,18 @@ pub fn begin_evaluation(
     evaluation: &Evaluation,
     boxes: &[u8],
 ) -> Result<SuccessfulEvaluation, CompilationError> {
+    // starts while the code is compiling, stops when the evaluation is done
+    let downloads = Downloads::start(evaluation.get_remote_files());
+
     match evaluation {
-        Evaluation::Batch(batch_evaluation) => types::batch::evaluate(batch_evaluation, boxes[0]),
+        Evaluation::Batch(batch_evaluation) => {
+            types::batch::evaluate(batch_evaluation, boxes[0], &downloads)
+        }
         Evaluation::OutputOnly(output_only_evaluation) => {
-            types::output_only::evaluate(output_only_evaluation, boxes[0])
+            types::output_only::evaluate(output_only_evaluation, boxes[0], &downloads)
         }
         Evaluation::Interactive(interactive_evaluation) => {
-            types::interactive::evaluate(interactive_evaluation, boxes[0], boxes[1])
+            types::interactive::evaluate(interactive_evaluation, boxes[0], boxes[1], &downloads)
         }
     }
 }

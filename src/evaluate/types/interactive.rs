@@ -1,18 +1,19 @@
 use crate::evaluate::compilation::{process_compilation, CompilationError};
 use crate::evaluate::output::CheckerResult;
 use crate::evaluate::runnable::{ProcessRunError, RunnableProcess};
+use crate::evaluate::testcase_cache::{Downloads, FetchError};
 use crate::evaluate::{SuccessfulEvaluation, TestcaseResult, Verdict};
 use crate::isolate::meta::ProcessStatus;
 use crate::isolate::{IsolateError, IsolateLimits, ProcessInput};
 use crate::messages::{InteractiveEvaluation, Testcase};
 use crate::util::fd::{try_write_to_pipe, write_all, SafeFdWriteError};
 use crate::util::general::random_bytes;
+use crate::util::input::InputPart;
 use std::fs;
 use std::fs::File;
 use std::io::Read;
 use std::os::fd::AsFd;
 use std::path::PathBuf;
-use std::sync::Arc;
 use thiserror::Error;
 use tokio::runtime::Handle;
 use tracing::warn;
@@ -37,6 +38,9 @@ enum InteractError {
 
     #[error("FD write error: {0}")]
     FdWriteError(#[from] SafeFdWriteError),
+
+    #[error("Failed to get testcase input: {0}")]
+    FetchError(#[from] FetchError),
 }
 
 fn interact_with_testcase(
@@ -46,19 +50,23 @@ fn interact_with_testcase(
     limits: &IsolateLimits,
     box_id: u8,
     interactor_box_id: u8,
+    downloads: &Downloads,
 ) -> Result<TestcaseResult, InteractError> {
+    let input = testcase.input.prepare(downloads)?;
+    let new_line = InputPart::Bytes(b"\n");
+
     let (interactor_input, process_output) = nix::unistd::pipe()?;
     let (process_input, interactor_output) = nix::unistd::pipe()?;
 
-    if !try_write_to_pipe(process_output.as_fd(), &[testcase.input.as_bytes(), b"\n"])? {
+    if !try_write_to_pipe(process_output.as_fd(), &[input.as_part(), new_line])? {
         // too large for the pipe, feed it while the interactor reads
-        //  the thread shares the input through the Arc instead of copying it,
+        //  the thread shares the input instead of copying it,
         //  and ends once everything is written or every read end is closed (EPIPE)
         let fd = process_output.try_clone()?;
-        let input = Arc::clone(&testcase.input);
+        let input = input.clone();
 
         Handle::current().spawn_blocking(move || {
-            if let Err(err) = write_all(fd.as_fd(), &[input.as_bytes(), b"\n"]) {
+            if let Err(err) = write_all(fd.as_fd(), &[input.as_part(), new_line]) {
                 warn!("failed to write testcase input to interactor: {}", err);
             }
         });
@@ -160,6 +168,7 @@ pub fn evaluate(
     evaluation: &InteractiveEvaluation,
     box_id: u8,
     interactor_box_id: u8,
+    downloads: &Downloads,
 ) -> Result<SuccessfulEvaluation, CompilationError> {
     let compiled_program = process_compilation(&evaluation.code, &evaluation.language, box_id)?;
 
@@ -202,6 +211,7 @@ pub fn evaluate(
             &limits,
             box_id,
             interactor_box_id,
+            downloads,
         );
 
         let result = match result {

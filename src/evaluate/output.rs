@@ -1,15 +1,20 @@
 use crate::evaluate::compilation::{process_compilation, CompilationError};
 use crate::evaluate::runnable::{ProcessRunError, RunnableProcess};
+use crate::evaluate::testcase::TestcaseFiles;
 use crate::evaluate::Verdict;
 use crate::isolate::{IsolateLimits, ProcessInput};
-use crate::messages::{CheckerData, Testcase};
+use crate::messages::CheckerData;
 use crate::util::general::random_bytes;
+use crate::util::input::InputPart;
 use thiserror::Error;
 
 #[derive(Error, Debug)]
 pub enum CheckerError {
     #[error("Process run error: {0}")]
     ProcessError(#[from] ProcessRunError),
+
+    #[error("Failed to read expected output: {0}")]
+    ExpectedOutputError(#[from] std::io::Error),
 
     // time limit, memory limit, etc.
     #[error("Checker failed")]
@@ -23,7 +28,9 @@ pub enum CheckerError {
 impl From<&CheckerError> for Verdict {
     fn from(value: &CheckerError) -> Self {
         match value {
-            CheckerError::ProcessError(_) => Verdict::SystemError,
+            CheckerError::ProcessError(_) | CheckerError::ExpectedOutputError(_) => {
+                Verdict::SystemError
+            }
             CheckerError::CheckerFailed | CheckerError::InvalidChecker => Verdict::JudgingError,
         }
     }
@@ -55,24 +62,25 @@ impl OutputChecker {
         &self,
         box_id: u8,
         output: &str,
-        testcase: &Testcase,
+        testcase: &TestcaseFiles,
     ) -> Result<CheckerResult, CheckerError> {
         match self {
             OutputChecker::Script(process) => {
                 let separator = format!("[{}]\n", random_bytes(32));
-                let separator = separator.as_bytes();
+                let separator = InputPart::Bytes(separator.as_bytes());
+                let new_line = InputPart::Bytes(b"\n");
 
                 // written back to back, so the inputs are never copied into one buffer
-                let input: [&[u8]; 10] = [
+                let input = [
                     separator,
-                    testcase.input.as_bytes(),
-                    b"\n",
+                    testcase.input.as_part(),
+                    new_line,
                     separator,
-                    testcase.output.as_bytes(),
-                    b"\n",
+                    testcase.output.as_part(),
+                    new_line,
                     separator,
-                    output.as_bytes(),
-                    b"\n",
+                    InputPart::Bytes(output.as_bytes()),
+                    new_line,
                     separator,
                 ];
 
@@ -100,7 +108,7 @@ impl OutputChecker {
                 CheckerResult::try_from(text_output)
             }
             OutputChecker::Raw => {
-                if trim_every_line(output) == trim_every_line(&testcase.output) {
+                if trim_every_line(output) == trim_every_line(&testcase.output.read_to_string()?) {
                     return Ok(CheckerResult::Accepted);
                 }
 

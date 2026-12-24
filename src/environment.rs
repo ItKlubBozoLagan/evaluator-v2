@@ -1,3 +1,4 @@
+use crate::util::disk_cache::DiskCache;
 use std::cmp::min;
 use std::path::PathBuf;
 use std::{env, fs};
@@ -6,15 +7,11 @@ use tokio::sync::{OnceCell, SetError};
 // 2 MiB
 const HARD_PIPE_MAX_SIZE_LIMIT: usize = 2 << 20;
 
+const DEFAULT_TESTCASE_CACHE_DIR: &str = "/var/cache/kontestis-evaluator/testcases";
+
 #[derive(Debug)]
 pub struct SystemEnvironment {
     pub pipe_max_size: usize,
-}
-
-#[derive(Debug)]
-pub struct CompileCache {
-    pub cache_dir: PathBuf,
-    pub max_size_bytes: u64,
 }
 
 #[derive(Debug)]
@@ -28,7 +25,8 @@ pub struct Environment {
     pub run_with_cgroups: bool,
     pub run_with_quotas: bool,
     pub exit_on_empty_queue: bool,
-    pub compile_cache: Option<CompileCache>,
+    pub compile_cache: Option<DiskCache>,
+    pub testcase_cache: DiskCache,
 
     pub system_environment: SystemEnvironment,
 }
@@ -76,16 +74,28 @@ impl Environment {
                 .unwrap_or("false".to_string())
                 .parse::<bool>()
                 .expect("COMPILE_CACHE_ENABLED must be a boolean")
-                .then(|| CompileCache {
-                    cache_dir: env::var_os("COMPILE_CACHE_DIR")
-                        .map(PathBuf::from)
-                        .expect("COMPILE_CACHE_DIR must be set"),
-                    max_size_bytes: env::var("COMPILE_CACHE_MAX_SIZE_MB")
-                        .unwrap_or("1024".to_string())
-                        .parse::<u64>()
-                        .expect("COMPILE_CACHE_MAX_SIZE_MB must be a number")
-                        << 20,
+                .then(|| {
+                    DiskCache::new(
+                        env::var_os("COMPILE_CACHE_DIR")
+                            .map(PathBuf::from)
+                            .expect("COMPILE_CACHE_DIR must be set"),
+                        env::var("COMPILE_CACHE_MAX_SIZE_MB")
+                            .unwrap_or("1024".to_string())
+                            .parse::<u64>()
+                            .expect("COMPILE_CACHE_MAX_SIZE_MB must be a number")
+                            << 20,
+                    )
                 }),
+            testcase_cache: DiskCache::new(
+                env::var_os("TESTCASE_CACHE_DIR")
+                    .map(PathBuf::from)
+                    .unwrap_or(PathBuf::from(DEFAULT_TESTCASE_CACHE_DIR)),
+                env::var("TESTCASE_CACHE_MAX_SIZE_MB")
+                    .unwrap_or("2048".to_string())
+                    .parse::<u64>()
+                    .expect("TESTCASE_CACHE_MAX_SIZE_MB must be a number")
+                    << 20,
+            ),
             system_environment,
         }
     }

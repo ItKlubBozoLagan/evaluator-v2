@@ -1,6 +1,7 @@
 use crate::evaluate::compilation::{process_compilation, CompilationError};
 use crate::evaluate::output::{CheckerResult, OutputChecker};
 use crate::evaluate::runnable::{ProcessRunResult, RunnableProcess};
+use crate::evaluate::testcase_cache::Downloads;
 use crate::evaluate::{SuccessfulEvaluation, TestcaseResult, Verdict};
 use crate::isolate::meta::ProcessStatus;
 use crate::isolate::{IsolateLimits, ProcessInput};
@@ -12,10 +13,25 @@ fn evaluate_with_testcase(
     checker: &OutputChecker,
     testcase: &Testcase,
     limits: &IsolateLimits,
+    downloads: &Downloads,
 ) -> TestcaseResult {
+    let files = match testcase.prepare(downloads) {
+        Ok(files) => files,
+        Err(err) => {
+            return TestcaseResult {
+                id: testcase.id.clone(),
+                verdict: Verdict::SystemError,
+                memory: 0,
+                time: 0,
+                output: None,
+                error: Some(err.to_string()),
+            }
+        }
+    };
+
     let running_process = process.run(
         box_id,
-        ProcessInput::StdIn(&[testcase.input.as_bytes()]),
+        ProcessInput::StdIn(&[files.input.as_part()]),
         limits,
         None,
     );
@@ -56,7 +72,7 @@ fn evaluate_with_testcase(
         };
     }
 
-    let check_result = match checker.check(box_id, &output_str, testcase) {
+    let check_result = match checker.check(box_id, &output_str, &files) {
         Ok(result) => result,
         Err(err) => {
             return TestcaseResult {
@@ -89,6 +105,7 @@ fn evaluate_with_testcase(
 pub fn evaluate(
     evaluation: &BatchEvaluation,
     box_id: u8,
+    downloads: &Downloads,
 ) -> Result<SuccessfulEvaluation, CompilationError> {
     let compilation_result = process_compilation(&evaluation.code, &evaluation.language, box_id)?;
 
@@ -122,6 +139,7 @@ pub fn evaluate(
             &checker,
             testcase,
             &limits,
+            downloads,
         );
         let result_verdict = result.verdict.clone();
 

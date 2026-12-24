@@ -6,6 +6,7 @@ use crate::evaluate::runnable::{
 use crate::isolate::meta::ProcessStatus;
 use crate::isolate::{CommandMeta, IsolateError, IsolateLimits, IsolatedProcess, ProcessInput};
 use crate::messages::EvaluationLanguage;
+use crate::util::input::InputPart;
 use crate::util::temp_file::TempFile;
 use std::path::Path;
 use thiserror::Error;
@@ -113,7 +114,7 @@ fn compile(
         dir_mounts,
     )?;
 
-    process.spawn(ProcessInput::StdIn(&[code.as_bytes()]), None)?;
+    process.spawn(ProcessInput::StdIn(&[InputPart::Bytes(code.as_bytes())]), None)?;
 
     let output = process.wait_for_output()?;
     let meta = process.load_meta()?;
