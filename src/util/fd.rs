@@ -33,6 +33,25 @@ pub fn write_all(fd: BorrowedFd, parts: &[InputPart]) -> Result<(), SafeFdWriteE
     Ok(())
 }
 
+// must be a single write, because the kernel starts a new page for data that doesn't fit in the
+//  rest of the last one: with several writes the pipe can be full before it holds that many bytes,
+//  and the next write waits for a reader that hasn't been started yet
+fn write_at_once(fd: BorrowedFd, parts: &[InputPart], size: usize) -> Result<(), SafeFdWriteError> {
+    if let [InputPart::Bytes(_)] = parts {
+        return write_all(fd, parts);
+    }
+
+    let mut buffer = Vec::with_capacity(size);
+    for part in parts {
+        part.for_each_chunk(|chunk| {
+            buffer.extend_from_slice(chunk);
+            Ok::<_, SafeFdWriteError>(())
+        })?;
+    }
+
+    write_all(fd, &[InputPart::Bytes(&buffer)])
+}
+
 // writes all parts into the (empty) pipe if it can be made big enough to hold them,
 //  so the write never has to wait for a reader
 // returns false without writing anything if the input is too large,
@@ -48,7 +67,7 @@ pub fn try_write_to_pipe(fd: BorrowedFd, parts: &[InputPart]) -> Result<bool, Sa
     }
 
     if input_size < (current_pipe_buf_size as usize) {
-        write_all(fd, parts)?;
+        write_at_once(fd, parts, input_size)?;
 
         return Ok(true);
     }
@@ -65,10 +84,51 @@ pub fn try_write_to_pipe(fd: BorrowedFd, parts: &[InputPart]) -> Result<bool, Sa
     debug!("increasing pipe buffer size to {}", needed_pipe_buf);
 
     if input_size < needed_pipe_buf {
-        write_all(fd, parts)?;
+        write_at_once(fd, parts, input_size)?;
 
         return Ok(true);
     }
 
     Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nix::fcntl::OFlag;
+    use std::fs::File;
+    use std::io::Read;
+    use std::os::fd::AsFd;
+
+    #[test]
+    fn input_in_many_parts_never_waits_for_a_reader() {
+        let separator = [b'-'; 43];
+        let input = vec![b'i'; 30_000];
+
+        // around these sizes the pages left partially filled by separate writes don't fit anymore
+        for output_size in 28_000..35_300 {
+            let output = vec![b'o'; output_size];
+            let parts = [
+                &separator[..],
+                &input,
+                b"\n",
+                &separator,
+                b"0123456789",
+                b"\n",
+                &separator,
+                &output,
+                b"\n",
+                &separator,
+            ];
+
+            // a write that would have to wait fails instead
+            let (rx, tx) = nix::unistd::pipe2(OFlag::O_NONBLOCK).unwrap();
+            assert!(try_write_to_pipe(tx.as_fd(), &parts.map(InputPart::Bytes)).unwrap());
+            drop(tx);
+
+            let mut received = Vec::new();
+            File::from(rx).read_to_end(&mut received).unwrap();
+            assert!(received == parts.concat(), "output of {output_size} bytes");
+        }
+    }
 }
