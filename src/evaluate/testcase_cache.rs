@@ -52,7 +52,8 @@ lazy_static! {
     static ref HTTP: Agent = Agent::config_builder()
         .max_idle_connections(PREFETCH_THREADS * 2)
         .max_idle_connections_per_host(PREFETCH_THREADS * 2)
-        .timeout_resolve(Some(Duration::from_secs(5)))
+        // no timeout_resolve: ureq would start a thread for every request, and panic if it can't.
+        //  The system resolver has its own limits
         .timeout_connect(Some(Duration::from_secs(5)))
         .timeout_recv_response(Some(RESPONSE_TIMEOUT))
         .timeout_per_read(Some(RESPONSE_TIMEOUT))
@@ -94,6 +95,11 @@ impl FetchError {
             FetchError::InvalidUrl | FetchError::UnknownLength => false,
             _ => true,
         }
+    }
+
+    // whether downloading other files is likely to fail as well
+    fn affects_other_files(&self) -> bool {
+        self.is_temporary() && !matches!(self, FetchError::HashMismatch)
     }
 
     fn is_disk_full(&self) -> bool {
@@ -192,7 +198,7 @@ impl Downloads {
         }
 
         open_or_download(self.cache, remote, &self.stopped).inspect_err(|err| {
-            if err.is_temporary() {
+            if err.affects_other_files() {
                 let _ = self.storage_failure.set(err.clone());
                 self.stopped.store(true, Ordering::Relaxed);
             }
@@ -260,8 +266,9 @@ fn open_or_download_locked(
     let file = download_with_retries(cache, remote, entry, stopped).inspect_err(|err| {
         warn!("failed to download {}: {err}", remote.cache_key);
 
-        // if stopped, it wasn't tried as many times as others expect
-        if !stopped.load(Ordering::Relaxed) {
+        // others may have a link that works if this one was rejected,
+        //  and expect more attempts than were made if this evaluation has ended in the meantime
+        if err.is_temporary() && !stopped.load(Ordering::Relaxed) {
             *last_failure = Some((Instant::now(), err.clone()));
         }
     })?;
@@ -747,6 +754,45 @@ mod tests {
 
         // the next evaluation tries again
         let downloads = Downloads::start_in(cache, vec![]);
+        assert_eq!(read(downloads.open(&server.file("/b", "s")).unwrap()), b"2");
+        clean_up(cache);
+    }
+
+    #[test]
+    fn a_rejected_link_doesnt_affect_evaluations_with_another_link() {
+        let server = Server::start(vec![("/a", 403, vec![], 0), ok("/a", b"1")]);
+        let cache = new_cache(1 << 30);
+
+        thread::scope(|scope| {
+            let expired = scope.spawn(|| open_in(cache, &server.file("/a", "expired")));
+            while server.request_count() == 0 {
+                thread::sleep(Duration::from_millis(1));
+            }
+
+            // has to wait for the other one, the server takes 20 ms to answer
+            assert_eq!(
+                read(open_in(cache, &server.file("/a", "valid")).unwrap()),
+                b"1"
+            );
+            assert!(matches!(
+                expired.join().unwrap(),
+                Err(FetchError::Status(403))
+            ));
+        });
+        clean_up(cache);
+    }
+
+    #[test]
+    fn a_file_with_a_wrong_hash_doesnt_affect_other_files() {
+        let server = Server::start(vec![ok("/a", b"1"), ok("/b", b"2")]);
+        let cache = new_cache(1 << 30);
+        let downloads = Downloads::start_in(cache, vec![]);
+
+        let mut changed = server.file("/a", "s");
+        changed.sha256 = Some("00".repeat(32));
+        let err = downloads.open(&changed).unwrap_err();
+        assert!(matches!(err, FetchError::HashMismatch));
+
         assert_eq!(read(downloads.open(&server.file("/b", "s")).unwrap()), b"2");
         clean_up(cache);
     }
