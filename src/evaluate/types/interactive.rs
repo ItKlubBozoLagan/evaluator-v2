@@ -1,7 +1,7 @@
 use crate::evaluate::compilation::{process_compilation, CompilationError};
 use crate::evaluate::output::CheckerResult;
 use crate::evaluate::runnable::{ProcessRunError, RunnableProcess};
-use crate::evaluate::testcase_cache::FetchError;
+use crate::evaluate::testcase_cache::{Downloads, FetchError};
 use crate::evaluate::{SuccessfulEvaluation, TestcaseResult, Verdict};
 use crate::isolate::meta::ProcessStatus;
 use crate::isolate::{IsolateError, IsolateLimits, ProcessInput};
@@ -50,8 +50,9 @@ fn interact_with_testcase(
     limits: &IsolateLimits,
     box_id: u8,
     interactor_box_id: u8,
+    downloads: &Downloads,
 ) -> Result<TestcaseResult, InteractError> {
-    let input = testcase.input.prepare()?;
+    let input = testcase.input.prepare(downloads)?;
     let new_line = InputPart::Bytes(b"\n");
 
     let (interactor_input, process_output) = nix::unistd::pipe()?;
@@ -167,6 +168,7 @@ pub fn evaluate(
     evaluation: &InteractiveEvaluation,
     box_id: u8,
     interactor_box_id: u8,
+    downloads: &Downloads,
 ) -> Result<SuccessfulEvaluation, CompilationError> {
     let compiled_program = process_compilation(&evaluation.code, &evaluation.language, box_id)?;
 
@@ -209,6 +211,7 @@ pub fn evaluate(
             &limits,
             box_id,
             interactor_box_id,
+            downloads,
         );
 
         let result = match result {

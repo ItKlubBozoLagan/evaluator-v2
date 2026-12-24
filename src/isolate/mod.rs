@@ -4,7 +4,7 @@ use crate::environment::Environment;
 use crate::isolate::meta::{ProcessMeta, ProcessStatus};
 use crate::util;
 use crate::util::fd::SafeFdWriteError;
-use crate::util::input::{self, InputPart};
+use crate::util::input::{self, InputPart, PageCachePin};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::Write;
@@ -83,6 +83,8 @@ pub struct IsolateRunningChild {
     // child can be taken
     child: Option<Child>,
     work_dir: PathBuf,
+    // kept until the process ends
+    _stdin_pin: Option<PageCachePin>,
 }
 
 pub struct IsolatedProcess {
@@ -174,6 +176,7 @@ impl IsolatedProcess {
         self.running_child = Some(IsolateRunningChild {
             child: None,
             work_dir: dir.clone(),
+            _stdin_pin: None,
         });
 
         pre_hook(self)?;
@@ -183,6 +186,8 @@ impl IsolatedProcess {
             self.command.arg("--open-files");
             self.command.arg(format!("{}", MAX_OPEN_FILES_SYSTEM));
         }
+
+        let mut stdin_pin = None;
 
         match input {
             ProcessInput::StdIn(parts) => {
@@ -194,7 +199,7 @@ impl IsolatedProcess {
                     }
                     // already on disk, no need to copy it into the box
                     (None, [InputPart::File(file)]) => {
-                        input::load_into_page_cache(file)?;
+                        stdin_pin = Some(PageCachePin::new(file)?);
 
                         self.command.stdin(Stdio::from(input::reopen(file)?));
                     }
@@ -241,6 +246,7 @@ impl IsolatedProcess {
         self.running_child = Some(IsolateRunningChild {
             child: Some(child),
             work_dir: dir,
+            _stdin_pin: stdin_pin,
         });
 
         Ok(())
@@ -416,6 +422,7 @@ impl IsolatedProcess {
         self.running_child = Some(IsolateRunningChild {
             child: None,
             work_dir: child.work_dir,
+            _stdin_pin: None,
         });
 
         Ok(output)

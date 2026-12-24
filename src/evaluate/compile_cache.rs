@@ -15,7 +15,7 @@ use lazy_static::lazy_static;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
 use std::path::Path;
-use std::sync::{Mutex, PoisonError};
+use std::sync::PoisonError;
 use std::time::SystemTime;
 use tracing::{debug, warn};
 
@@ -23,8 +23,7 @@ const STATUS_SUCCESS: &str = "success";
 const STATUS_REJECTED: &str = "rejected";
 
 lazy_static! {
-    static ref KEY_LOCKS: KeyLocks = KeyLocks::default();
-    static ref EVICTION_LOCK: Mutex<()> = Mutex::new(());
+    static ref KEY_LOCKS: KeyLocks<()> = KeyLocks::default();
 }
 
 pub fn get_or_compile(
@@ -62,7 +61,7 @@ pub fn get_or_compile(
 
     drop(guard);
 
-    if let Err(err) = cache.evict(&EVICTION_LOCK) {
+    if let Err(err) = cache.evict() {
         warn!("compile cache eviction failed: {err}");
     }
 

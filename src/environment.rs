@@ -74,26 +74,28 @@ impl Environment {
                 .unwrap_or("false".to_string())
                 .parse::<bool>()
                 .expect("COMPILE_CACHE_ENABLED must be a boolean")
-                .then(|| DiskCache {
-                    cache_dir: env::var_os("COMPILE_CACHE_DIR")
-                        .map(PathBuf::from)
-                        .expect("COMPILE_CACHE_DIR must be set"),
-                    max_size_bytes: env::var("COMPILE_CACHE_MAX_SIZE_MB")
-                        .unwrap_or("1024".to_string())
-                        .parse::<u64>()
-                        .expect("COMPILE_CACHE_MAX_SIZE_MB must be a number")
-                        << 20,
+                .then(|| {
+                    DiskCache::new(
+                        env::var_os("COMPILE_CACHE_DIR")
+                            .map(PathBuf::from)
+                            .expect("COMPILE_CACHE_DIR must be set"),
+                        env::var("COMPILE_CACHE_MAX_SIZE_MB")
+                            .unwrap_or("1024".to_string())
+                            .parse::<u64>()
+                            .expect("COMPILE_CACHE_MAX_SIZE_MB must be a number")
+                            << 20,
+                    )
                 }),
-            testcase_cache: DiskCache {
-                cache_dir: env::var_os("TESTCASE_CACHE_DIR")
+            testcase_cache: DiskCache::new(
+                env::var_os("TESTCASE_CACHE_DIR")
                     .map(PathBuf::from)
                     .unwrap_or(PathBuf::from(DEFAULT_TESTCASE_CACHE_DIR)),
-                max_size_bytes: env::var("TESTCASE_CACHE_MAX_SIZE_MB")
+                env::var("TESTCASE_CACHE_MAX_SIZE_MB")
                     .unwrap_or("2048".to_string())
                     .parse::<u64>()
                     .expect("TESTCASE_CACHE_MAX_SIZE_MB must be a number")
                     << 20,
-            },
+            ),
             system_environment,
         }
     }

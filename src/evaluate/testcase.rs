@@ -1,4 +1,4 @@
-use crate::evaluate::testcase_cache::{self, FetchError};
+use crate::evaluate::testcase_cache::{Downloads, FetchError};
 use crate::messages::{Testcase, TestcaseData};
 use crate::util::input::InputPart;
 use std::borrow::Cow;
@@ -48,21 +48,19 @@ pub struct TestcaseFiles {
 
 impl TestcaseData {
     /// Downloads the file if it is a link that isn't cached yet.
-    pub fn prepare(&self) -> Result<TestcaseContent, FetchError> {
+    pub fn prepare(&self, downloads: &Downloads) -> Result<TestcaseContent, FetchError> {
         Ok(match self {
             TestcaseData::Inline(data) => TestcaseContent::Inline(Arc::clone(data)),
-            TestcaseData::Remote(file) => {
-                TestcaseContent::File(Arc::new(testcase_cache::open(file)?))
-            }
+            TestcaseData::Remote(file) => TestcaseContent::File(Arc::new(downloads.open(file)?)),
         })
     }
 }
 
 impl Testcase {
-    pub fn prepare(&self) -> Result<TestcaseFiles, FetchError> {
+    pub fn prepare(&self, downloads: &Downloads) -> Result<TestcaseFiles, FetchError> {
         Ok(TestcaseFiles {
-            input: self.input.prepare()?,
-            output: self.output.prepare()?,
+            input: self.input.prepare(downloads)?,
+            output: self.output.prepare(downloads)?,
         })
     }
 }

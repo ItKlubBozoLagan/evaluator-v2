@@ -1,5 +1,6 @@
 use crate::evaluate::compilation::CompilationError;
 use crate::evaluate::output::{CheckerResult, OutputChecker};
+use crate::evaluate::testcase_cache::Downloads;
 use crate::evaluate::{SuccessfulEvaluation, TestcaseResult, Verdict};
 use crate::messages::{OutputOnlyEvaluation, Testcase};
 
@@ -8,8 +9,9 @@ fn evaluate_with_testcase(
     checker: &OutputChecker,
     testcase: &Testcase,
     box_id: u8,
+    downloads: &Downloads,
 ) -> TestcaseResult {
-    let files = match testcase.prepare() {
+    let files = match testcase.prepare(downloads) {
         Ok(files) => files,
         Err(err) => {
             return TestcaseResult {
@@ -53,10 +55,17 @@ fn evaluate_with_testcase(
 pub fn evaluate(
     evaluation: &OutputOnlyEvaluation,
     box_id: u8,
+    downloads: &Downloads,
 ) -> Result<SuccessfulEvaluation, CompilationError> {
     let checker = OutputChecker::try_from((box_id, &evaluation.checker))?;
 
-    let result = evaluate_with_testcase(&evaluation.output, &checker, &evaluation.testcase, box_id);
+    let result = evaluate_with_testcase(
+        &evaluation.output,
+        &checker,
+        &evaluation.testcase,
+        box_id,
+        downloads,
+    );
 
     Ok(SuccessfulEvaluation {
         evaluation_id: evaluation.id,

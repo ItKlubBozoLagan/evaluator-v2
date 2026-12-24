@@ -29,8 +29,10 @@ fn main() -> anyhow::Result<()> {
     }
 
     // only needed for testcases sent as links, inline ones work without it
-    if let Err(err) = Environment::get().testcase_cache.create_dir() {
-        warn!("failed to create the testcase cache directory: {err}");
+    //  evicting also removes what a crashed evaluator left behind
+    let testcase_cache = &Environment::get().testcase_cache;
+    if let Err(err) = testcase_cache.create_dir().and_then(|()| testcase_cache.evict()) {
+        warn!("failed to prepare the testcase cache directory: {err}");
     }
 
     let rt = tokio::runtime::Builder::new_current_thread()
