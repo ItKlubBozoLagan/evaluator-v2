@@ -13,9 +13,23 @@ fn evaluate_with_testcase(
     testcase: &Testcase,
     limits: &IsolateLimits,
 ) -> TestcaseResult {
+    let files = match testcase.prepare() {
+        Ok(files) => files,
+        Err(err) => {
+            return TestcaseResult {
+                id: testcase.id.clone(),
+                verdict: Verdict::SystemError,
+                memory: 0,
+                time: 0,
+                output: None,
+                error: Some(err.to_string()),
+            }
+        }
+    };
+
     let running_process = process.run(
         box_id,
-        ProcessInput::StdIn(&[testcase.input.as_bytes()]),
+        ProcessInput::StdIn(&[files.input.as_part()]),
         limits,
         None,
     );
@@ -56,7 +70,7 @@ fn evaluate_with_testcase(
         };
     }
 
-    let check_result = match checker.check(box_id, &output_str, testcase) {
+    let check_result = match checker.check(box_id, &output_str, &files) {
         Ok(result) => result,
         Err(err) => {
             return TestcaseResult {

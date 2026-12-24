@@ -9,7 +9,21 @@ fn evaluate_with_testcase(
     testcase: &Testcase,
     box_id: u8,
 ) -> TestcaseResult {
-    let Ok(check_result) = checker.check(box_id, output, testcase) else {
+    let files = match testcase.prepare() {
+        Ok(files) => files,
+        Err(err) => {
+            return TestcaseResult {
+                id: testcase.id.clone(),
+                verdict: Verdict::SystemError,
+                memory: 0,
+                time: 0,
+                output: None,
+                error: Some(err.to_string()),
+            }
+        }
+    };
+
+    let Ok(check_result) = checker.check(box_id, output, &files) else {
         return TestcaseResult {
             id: testcase.id.clone(),
             verdict: Verdict::JudgingError,

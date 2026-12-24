@@ -23,3 +23,5 @@ lazy_static = "1.5.0"
 log = "0.4.22"
 sha2 = "0.11.0"
 hex = "0.4.3"
+# 3.6 uses aws-lc-rs next to the ring provider that redis needs, rustls panics if both are enabled
+ureq = { version = "~3.5.2", default-features = false, features = ["rustls"] }

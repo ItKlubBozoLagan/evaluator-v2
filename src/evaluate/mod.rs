@@ -4,9 +4,12 @@ mod language;
 mod output;
 pub mod queue_handler;
 mod runnable;
+mod testcase;
+mod testcase_cache;
 mod types;
 
 use crate::evaluate::compilation::CompilationError;
+use crate::evaluate::testcase_cache::Prefetch;
 use crate::messages::Evaluation;
 use serde::Serialize;
 
@@ -59,6 +62,9 @@ pub fn begin_evaluation(
     evaluation: &Evaluation,
     boxes: &[u8],
 ) -> Result<SuccessfulEvaluation, CompilationError> {
+    // runs while the code is compiling, stops when the evaluation is done
+    let _prefetch = Prefetch::start(evaluation.get_remote_files());
+
     match evaluation {
         Evaluation::Batch(batch_evaluation) => types::batch::evaluate(batch_evaluation, boxes[0]),
         Evaluation::OutputOnly(output_only_evaluation) => {
